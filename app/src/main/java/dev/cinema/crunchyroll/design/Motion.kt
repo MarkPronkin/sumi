@@ -111,11 +111,12 @@ fun Modifier.cinemaClick(label: String, enabled: Boolean = true, haptic: CinemaH
         if (motion == MotionLevel.Reduced) 1f else if (pressed) .95f else if (focused && tv) 1.065f else 1f,
         if (motion == MotionLevel.Reduced) tween(90) else spring(if (motion == MotionLevel.Maximal) .42f else .8f, 420f), label = "press-focus")
     val ring by animateFloatAsState(if(focused) 1f else 0f, tween(motion.millis(160)), label = "focus-ring")
-    // Reduced motion needs no transform layer; keep these controls in the normal draw pass.
-    return then(if(motion==MotionLevel.Reduced && enabled) Modifier else Modifier.graphicsLayer {
+    // The ring sits outside the scale layer: callers clip before this modifier, so a scaled ring would be clipped away.
+    return border(if(focused) 2.dp else 0.dp, Orange.copy(alpha=ring), RoundedCornerShape(12.dp))
+        // Reduced motion needs no transform layer; keep these controls in the normal draw pass.
+        .then(if(motion==MotionLevel.Reduced && enabled) Modifier else Modifier.graphicsLayer {
             scaleX = scale; scaleY = scale; alpha = if (enabled) 1f else .45f
         })
-        .border(if(focused) 2.dp else 0.dp, Orange.copy(alpha=ring), RoundedCornerShape(12.dp))
         .onFocusChanged { focused = it.isFocused }
         .semantics { contentDescription = label }
         .clickable(enabled = enabled, role = Role.Button, interactionSource = source, indication = LocalIndication.current) {
