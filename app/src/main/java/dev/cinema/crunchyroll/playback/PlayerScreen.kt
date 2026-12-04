@@ -20,9 +20,13 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.FocusState
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.onSizeChanged
@@ -81,6 +85,10 @@ fun PlayerScreen(episode: Episode,vm: CinemaViewModel,profileId: String,preferen
     var resumeRetry by remember(episode.id) {mutableIntStateOf(0)}
     var forceBeginning by remember(episode.id) {mutableStateOf(false)}
     val focus=remember {FocusRequester()}
+    val playFocus=remember {FocusRequester()}
+    val focusManager=LocalFocusManager.current
+    var rootFocus by remember {mutableStateOf<FocusState?>(null)}
+    var timelineFocused by remember {mutableStateOf(false)}
     var next by remember(profileId,episode.id) {mutableStateOf(vm.catalogue.next(episode))}
     var nextLoading by remember(profileId,episode.id) {mutableStateOf(connected)}
     var nextError by remember(profileId,episode.id) {mutableStateOf(false)}
@@ -141,6 +149,14 @@ fun PlayerScreen(episode: Episode,vm: CinemaViewModel,profileId: String,preferen
     LaunchedEffect(interaction,state.playing,tracks,quality,upscaler,displayInfo,controls) {
         if(controls && state.playing && !tracks && !quality && !upscaler && !displayInfo) {delay(5000);controls=false}
     }
+    // TV: controls shown over a focused root land on Play; a control disposed by auto-hide returns focus to the root key handler.
+    LaunchedEffect(tv,controls,rootFocus,state.error,resumeError) {
+        val root=rootFocus
+        if(!tv || root==null) return@LaunchedEffect
+        withFrameNanos {}
+        if(controls && root.isFocused && state.error==null && resumeError==null) runCatching {playFocus.requestFocus()}
+        else if(!root.hasFocus) runCatching {focus.requestFocus()}
+    }
     LaunchedEffect(episode.id,state.ended,cancelledNext,preferences.autoplay,next?.id) {
         val upcoming=next
         if(state.ended && !cancelledNext && preferences.autoplay && upcoming!=null) {
@@ -164,7 +180,7 @@ fun PlayerScreen(episode: Episode,vm: CinemaViewModel,profileId: String,preferen
                 else -> false
             }
         }
-    }.focusable()) {
+    }.onFocusChanged {rootFocus=it}.focusable()) {
         VideoOutputView(engine.player,Modifier.fillMaxSize().onSizeChanged {viewport=VideoDimensions(it.width,it.height)},
             nativeOutput=videoSurfaceDimensions(state.upscaling.output,outputTarget).takeIf {nativeTvOutput})
         if(!state.renderedVideo) {
@@ -207,20 +223,30 @@ fun PlayerScreen(episode: Episode,vm: CinemaViewModel,profileId: String,preferen
                             Text(formatTime(drag?.toLong() ?: state.position),fontSize=12.sp)
                             Text(formatTime(state.duration),color=Muted,fontSize=12.sp)
                         }
-                        Slider(value=drag ?: state.position.toFloat(),onValueChange={
+                        Slider(value=drag ?: state.position.toFloat(),modifier=Modifier.testTag("player-timeline")
+                            .onFocusChanged {timelineFocused=it.isFocused}
+                            .focusProperties {down=playFocus}
+                            .then(if(tv && timelineFocused) Modifier.border(2.dp,Orange,RoundedCornerShape(12.dp)) else Modifier)
+                            .onPreviewKeyEvent {event ->
+                                // M3 Slider consumes Up/Down as value steps, which traps TV focus on the timeline.
+                                val direction=when(event.key) {Key.DirectionUp -> FocusDirection.Up;Key.DirectionDown -> FocusDirection.Down;else -> null}
+                                if(!tv || direction==null) false else {if(event.type==KeyEventType.KeyDown) focusManager.moveFocus(direction);true}
+                            },onValueChange={
                             if(drag==null) scrubTicks.begin(state.position)
                             if(scrubTicks.update(it.toLong(),SystemClock.elapsedRealtime(),scrubHaptics.enabled))
                                 scrubHaptics.perform(CinemaHaptic.TimelineTick)
                             drag=it;interact()
                         },
-                            valueRange=0f..state.duration.toFloat().coerceAtLeast(1f),enabled=state.ready,
+                            // TV: stay enabled while a remote seek buffers, or the focused timeline drops focus after every step.
+                            valueRange=0f..state.duration.toFloat().coerceAtLeast(1f),enabled=state.ready || tv && canSeek,
                             onValueChangeFinished={drag?.let {engine.seek(it.toLong())};drag=null;scrubTicks.reset();interact()},
                             interactionSource=scrubInteractions,
                             colors=SliderDefaults.colors(thumbColor=Orange,activeTrackColor=Orange,inactiveTrackColor=Divider))
                         FlowRow(horizontalArrangement=Arrangement.spacedBy(12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                             Action("−$skipSeconds s",Glyph.Rewind,enabled=canSeek,accessibilityLabel="Rewind $skipSeconds seconds",
                                 modifier=Modifier.testTag("player-rewind")){seekByInterval(-1);interact()}
-                            Action(if(state.playing) "Pause" else "Play",if(state.playing) Glyph.Pause else Glyph.Play,filled=true){engine.toggle();interact()}
+                            Action(if(state.playing) "Pause" else "Play",if(state.playing) Glyph.Pause else Glyph.Play,filled=true,
+                                modifier=Modifier.focusRequester(playFocus).testTag("player-play-pause")){engine.toggle();interact()}
                             Action("+$skipSeconds s",Glyph.Forward,enabled=canSeek,accessibilityLabel="Forward $skipSeconds seconds",
                                 modifier=Modifier.testTag("player-forward")){seekByInterval(1);interact()}
                             next?.let {upcoming -> Action("Next chapter",Glyph.Chevron,modifier=Modifier.testTag("next-chapter")){playNext(upcoming)}}
