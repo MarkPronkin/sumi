@@ -1,6 +1,14 @@
 # Implementation status
 
-Updated 16 November 2026.
+Updated 4 December 2026.
+
+## Android TV player remote focus fix
+
+On Android TV the player could not be paused with the remote, and focus seemed stuck on "Exit playback". The Material 3 timeline slider consumed D-pad Up/Down as value steps, so focus could not leave it, and it had no visible focus. Showing the controls also left focus on the player root instead of a control.
+
+The player now behaves as follows on TV. Revealing the controls puts focus on Play/Pause, so OK pauses and resumes. Up/Down move focus off the timeline, and Down from the timeline returns to Play/Pause. Left/Right on the timeline still seek, and the timeline stays enabled while a remote seek buffers. The timeline has an orange focus ring. When auto-hide removes a focused control, focus returns to the player, so the next key reveals the controls. Skip buttons above the timeline are reachable with Up and return focus to Play/Pause after use. Focus rings on all `cinemaClick` controls are drawn outside the TV focus scale layer, which had clipped them away on TV with Standard or Maximal motion.
+
+Validation: 25 TV API36 instrumentation classes, 4/4 in `PlayerNavigationTest`. The new `tvRemoteTraversesThePlayerAndPausesWithoutFocusTraps` drives real D-pad keys through timeline, Exit playback, transport buttons, pause/resume, auto-hide, skip and focus-ring pixels. It fails on the previous code. Phone API36 runs all 25 classes. Pre-existing failures also fail without this change: `CinemaFlowTest#browseDetailsListAndRecreation` and `MobileBannerTest#mobileHomeUsesCompactLandscapeArtworkAndDetailsKeepThePoster` on TV, and two headless window-focus checks in `PlayerSystemBarsTest` on phone. A physical TV remote was not tested.
 
 ## Player and My Content update
 
